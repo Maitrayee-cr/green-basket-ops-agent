@@ -1,0 +1,192 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Unit {
+  KG
+  G
+  LITRE
+  ML
+  PACKET
+  DOZEN
+  PIECE
+}
+
+enum BillStatus {
+  DRAFT
+  FINALIZED
+  CANCELLED
+}
+
+enum PaymentMode {
+  CASH
+  UPI
+  CARD
+  KHATA
+}
+
+enum StockMovementType {
+  RECEIVE
+  SALE
+  ADJUSTMENT
+  RETURN
+}
+
+enum KhataType {
+  CREDIT
+  PAYMENT
+  ADJUSTMENT
+}
+
+model Product {
+  id           String   @id @default(cuid())
+  sku          String   @unique
+  barcode      String?  @unique
+  name         String
+  normalizedName String
+  aliases      String[]
+  unit         Unit
+  loose        Boolean  @default(false)
+  hsnCode      String
+  gstRateBps   Int
+  costPaise    Int
+  sellPaise    Int
+  mrpPaise     Int?
+  stockMilli   Int      @default(0)
+  reorderMilli Int      @default(0)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  batches      StockBatch[]
+  billItems    BillItem[]
+  movements    StockMovement[]
+  @@index([normalizedName])
+}
+
+model StockBatch {
+  id             String   @id @default(cuid())
+  productId      String
+  batchNumber    String
+  expiryDate     DateTime?
+  receivedAt     DateTime @default(now())
+  remainingMilli Int
+  costPaise      Int
+  product        Product  @relation(fields: [productId], references: [id])
+  @@unique([productId, batchNumber])
+  @@index([productId, expiryDate])
+}
+
+model Bill {
+  id             String      @id @default(cuid())
+  invoiceNumber  String?     @unique
+  telegramChatId String
+  customerId     String?
+  status         BillStatus  @default(DRAFT)
+  paymentMode    PaymentMode?
+  paymentRef     String?
+  subtotalPaise  Int         @default(0)
+  cgstPaise      Int         @default(0)
+  sgstPaise      Int         @default(0)
+  totalPaise     Int         @default(0)
+  finalizedAt    DateTime?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  customer       Customer?   @relation(fields: [customerId], references: [id])
+  items          BillItem[]
+  movements      StockMovement[]
+  khataEntries   KhataEntry[]
+  @@index([telegramChatId, status])
+}
+
+model BillItem {
+  id             String  @id @default(cuid())
+  billId         String
+  productId      String
+  quantityMilli  Int
+  unitPricePaise Int
+  gstRateBps     Int
+  taxablePaise   Int
+  cgstPaise      Int
+  sgstPaise      Int
+  totalPaise     Int
+  bill           Bill    @relation(fields: [billId], references: [id], onDelete: Cascade)
+  product        Product @relation(fields: [productId], references: [id])
+  @@unique([billId, productId])
+}
+
+model StockMovement {
+  id            String            @id @default(cuid())
+  productId     String
+  billId        String?
+  type          StockMovementType
+  quantityMilli Int
+  reference     String?
+  createdAt     DateTime          @default(now())
+  product       Product           @relation(fields: [productId], references: [id])
+  bill          Bill?             @relation(fields: [billId], references: [id])
+  @@index([productId, createdAt])
+}
+
+model Customer {
+  id             String       @id @default(cuid())
+  name           String
+  normalizedName String       @unique
+  phone          String?
+  balancePaise   Int          @default(0)
+  createdAt      DateTime     @default(now())
+  bills          Bill[]
+  khataEntries   KhataEntry[]
+}
+
+model KhataEntry {
+  id          String    @id @default(cuid())
+  customerId  String
+  billId      String?
+  type        KhataType
+  amountPaise Int
+  note        String?
+  createdAt   DateTime  @default(now())
+  customer    Customer  @relation(fields: [customerId], references: [id])
+  bill        Bill?     @relation(fields: [billId], references: [id])
+  @@index([customerId, createdAt])
+}
+
+model Preference {
+  id             String   @id @default(cuid())
+  telegramChatId String
+  key            String
+  value          String
+  updatedAt      DateTime @updatedAt
+  @@unique([telegramChatId, key])
+}
+
+model ProcessedUpdate {
+  updateId  String   @id
+  createdAt DateTime @default(now())
+}
+
+model ConversationMessage {
+  id             String   @id @default(cuid())
+  telegramChatId String
+  sessionId      String
+  role           String
+  content        String
+  createdAt      DateTime @default(now())
+  @@index([telegramChatId, sessionId, createdAt])
+}
+
+model Session {
+  telegramChatId String   @id
+  sessionId      String
+  updatedAt      DateTime @updatedAt
+}
+
+model InvoiceSequence {
+  key   String @id
+  value Int    @default(0)
+}

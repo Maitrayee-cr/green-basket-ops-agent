@@ -2,7 +2,6 @@ import PptxGenJSModule from "pptxgenjs";
 import path from "node:path";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
-import sharp from "sharp";
 import { BillStatus } from "@prisma/client";
 import { prisma, withDbRetry } from "../lib/db.js";
 import { fromMilli } from "../lib/money.js";
@@ -19,49 +18,55 @@ function resolvePptxConstructor(moduleValue: unknown): PptxConstructor {
   throw new Error("The pptxgenjs package did not expose a compatible constructor.");
 }
 
-const xmlEscape = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const shorten = (value: string, length = 34) => value.length > length ? `${value.slice(0, length - 1)}…` : value;
 const chartValue = (value: number) => value >= 1_000 ? `₹${(value / 1_000).toFixed(1)}k` : `₹${value.toFixed(value % 1 ? 2 : 0)}`;
 
-async function renderBarChart(input: { title: string; labels: string[]; values: number[]; color: string; horizontal?: boolean }) {
-  const width = 1400, height = 650;
+function addBarChart(slide: any, pptx: any, input: { title: string; labels: string[]; values: number[]; color: string; x: number; y: number; w: number; h: number; horizontal?: boolean }) {
   const maxValue = Math.max(...input.values, 1);
-  const title = `<text x="${width / 2}" y="48" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#17351f">${xmlEscape(input.title)}</text>`;
-  let content = "";
+  const compact = input.w < 7;
+  slide.addShape(pptx.ShapeType.roundRect, { x: input.x, y: input.y, w: input.w, h: input.h, fill: { color: "FFFFFF" }, line: { color: "E2ECE0", pt: 1 }, rectRadius: .04 });
+  slide.addText(input.title, { x: input.x + .2, y: input.y + .12, w: input.w - .4, h: .34, align: "center", fontSize: compact ? 14 : 18, bold: true, color: "17351F", margin: 0 });
   if (input.horizontal) {
-    const left = 390, right = 110, top = 85, bottom = 35;
-    const plotWidth = width - left - right, plotHeight = height - top - bottom;
+    const labelWidth = compact ? 1.18 : 3.15;
+    const right = compact ? .62 : .85;
+    const plotX = input.x + labelWidth;
+    const plotY = input.y + .62;
+    const plotWidth = input.w - labelWidth - right;
+    const plotHeight = input.h - .82;
     const rowHeight = plotHeight / Math.max(input.labels.length, 1);
     input.labels.forEach((label, index) => {
-      const barHeight = Math.min(54, rowHeight * .58);
-      const y = top + index * rowHeight + (rowHeight - barHeight) / 2;
-      const barWidth = (input.values[index]! / maxValue) * plotWidth;
-      content += `<text x="${left - 18}" y="${y + barHeight / 2 + 8}" text-anchor="end" font-family="Arial, sans-serif" font-size="19" fill="#334433">${xmlEscape(shorten(label))}</text>`;
-      content += `<rect x="${left}" y="${y}" width="${Math.max(barWidth, 2)}" height="${barHeight}" rx="7" fill="#${input.color}"/>`;
-      content += `<text x="${Math.min(left + barWidth + 14, width - 75)}" y="${y + barHeight / 2 + 8}" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#17351f">${xmlEscape(chartValue(input.values[index]!))}</text>`;
+      const barHeight = Math.min(compact ? .38 : .48, rowHeight * .55);
+      const y = plotY + index * rowHeight + (rowHeight - barHeight) / 2;
+      const barWidth = Math.max((input.values[index]! / maxValue) * plotWidth, .03);
+      slide.addText(shorten(label, compact ? 11 : 34), { x: input.x + .08, y: y - .04, w: labelWidth - .16, h: barHeight + .08, align: "right", valign: "mid", fontSize: compact ? 9 : 12, color: "334433", margin: 0 });
+      slide.addShape(pptx.ShapeType.roundRect, { x: plotX, y, w: barWidth, h: barHeight, fill: { color: input.color }, line: { color: input.color }, rectRadius: .03 });
+      slide.addText(chartValue(input.values[index]!), { x: Math.min(plotX + barWidth + .08, input.x + input.w - right + .02), y: y - .03, w: right - .05, h: barHeight + .06, fontSize: compact ? 9 : 11, bold: true, color: "17351F", margin: 0, valign: "mid" });
     });
   } else {
-    const left = 95, right = 55, top = 85, bottom = 105;
-    const plotWidth = width - left - right, plotHeight = height - top - bottom;
+    const left = compact ? .75 : .9;
+    const right = .22;
+    const top = .72;
+    const bottom = .58;
+    const plotX = input.x + left;
+    const plotY = input.y + top;
+    const plotWidth = input.w - left - right;
+    const plotHeight = input.h - top - bottom;
     const slotWidth = plotWidth / Math.max(input.labels.length, 1);
     [0, .25, .5, .75, 1].forEach((ratio) => {
-      const y = top + plotHeight * (1 - ratio);
-      content += `<line x1="${left}" y1="${y}" x2="${width - right}" y2="${y}" stroke="#DDE8D9" stroke-width="2"/>`;
-      content += `<text x="${left - 12}" y="${y + 6}" text-anchor="end" font-family="Arial, sans-serif" font-size="15" fill="#667466">${xmlEscape(chartValue(maxValue * ratio))}</text>`;
+      const y = plotY + plotHeight * (1 - ratio);
+      slide.addShape(pptx.ShapeType.line, { x: plotX, y, w: plotWidth, h: 0, line: { color: "DDE8D9", pt: .8 } });
+      slide.addText(chartValue(maxValue * ratio), { x: input.x + .02, y: y - .1, w: left - .1, h: .2, align: "right", fontSize: compact ? 8 : 10, color: "667466", margin: 0 });
     });
     input.labels.forEach((label, index) => {
-      const barWidth = Math.min(105, slotWidth * .58);
+      const barWidth = Math.min(compact ? .5 : .8, slotWidth * .58);
       const barHeight = (input.values[index]! / maxValue) * plotHeight;
-      const x = left + index * slotWidth + (slotWidth - barWidth) / 2;
-      const y = top + plotHeight - barHeight;
-      content += `<rect x="${x}" y="${y}" width="${barWidth}" height="${Math.max(barHeight, 2)}" rx="7" fill="#${input.color}"/>`;
-      content += `<text x="${x + barWidth / 2}" y="${Math.max(y - 10, top + 18)}" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#17351f">${xmlEscape(chartValue(input.values[index]!))}</text>`;
-      content += `<text x="${x + barWidth / 2}" y="${height - 58}" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" fill="#334433">${xmlEscape(shorten(label, 16))}</text>`;
+      const x = plotX + index * slotWidth + (slotWidth - barWidth) / 2;
+      const y = plotY + plotHeight - Math.max(barHeight, .025);
+      slide.addShape(pptx.ShapeType.roundRect, { x, y, w: barWidth, h: Math.max(barHeight, .025), fill: { color: input.color }, line: { color: input.color }, rectRadius: .03 });
+      slide.addText(chartValue(input.values[index]!), { x: x - .2, y: Math.max(y - .28, plotY), w: barWidth + .4, h: .22, align: "center", fontSize: compact ? 8 : 10, bold: true, color: "17351F", margin: 0 });
+      slide.addText(shorten(label, compact ? 8 : 14), { x: plotX + index * slotWidth, y: plotY + plotHeight + .12, w: slotWidth, h: .24, align: "center", fontSize: compact ? 8 : 10, color: "334433", margin: 0 });
     });
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" rx="18" fill="#FFFFFF"/>${title}${content}</svg>`;
-  const png = await sharp(Buffer.from(svg)).png().toBuffer();
-  return `data:image/png;base64,${png.toString("base64")}`;
 }
 
 export async function generateAnalysisDeck(days = 7) {
@@ -116,10 +121,6 @@ export async function generateAnalysisDeck(days = 7) {
   const top = [...itemRevenue.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
   const paymentData = [...paymentRevenue.entries()].sort((a, b) => b[1] - a[1]);
   const peakDay = daysData.reduce((best, current) => current[1] > best[1] ? current : best, daysData[0]!);
-  const salesChart = bills.length ? await renderBarChart({ title: `Daily gross sales · ${periodLabel}`, labels: daysData.map(([day]) => day.slice(5)), values: daysData.map(([, value]) => value), color: "2E8B2D" }) : undefined;
-  const topProductsChart = top.length ? await renderBarChart({ title: "Revenue leaders", labels: top.map(([name]) => name), values: top.map(([, value]) => value), color: "78B84A", horizontal: true }) : undefined;
-  const gstChart = bills.length ? await renderBarChart({ title: `GST split · ₹${tax.toFixed(2)} total`, labels: ["CGST", "SGST"], values: [cgst, sgst], color: "2E8B2D" }) : undefined;
-  const paymentChart = bills.length ? await renderBarChart({ title: "Gross sales by payment mode", labels: paymentData.map(([mode]) => mode), values: paymentData.map(([, value]) => value), color: "78B84A", horizontal: true }) : undefined;
   // tsx exposes this CommonJS package as { default: Constructor }, while the
   // compiled Node runtime exposes the constructor directly.
   const PptxGenJS = resolvePptxConstructor(PptxGenJSModule);
@@ -129,15 +130,15 @@ export async function generateAnalysisDeck(days = 7) {
   let s = pptx.addSlide(); s.background = { color: "F3F8F1" }; const logo = path.resolve("assets/green-basket-logo.png"); if (fs.existsSync(logo)) s.addImage({ path: logo, x: .6, y: .7, w: 3.1, h: 2.5 }); s.addText(`${days}-Day Store Analysis`, { x: 4, y: 1.45, w: 8.5, h: .8, fontSize: 32, bold: true, color: "075D2B" }); s.addText(`Sales, GST, top items and stock health\nAnalysis period: ${periodLabel}\nGenerated ${new Date().toLocaleDateString("en-IN")}`, { x: 4, y: 2.45, w: 8, h: 1.3, fontSize: 17, color: "555555", breakLine: false });
   s = pptx.addSlide(); addTitle(s, "Executive snapshot"); const cards = [["Gross sales (incl. GST)", `₹${grossSales.toFixed(2)}`], ["Net sales (excl. GST)", `₹${netSales.toFixed(2)}`], ["Finalized bills", String(bills.length)], ["GST collected", `₹${tax.toFixed(2)}`]]; cards.forEach(([label, value], i) => { const x = .6 + (i % 2) * 6.2, y = 1.2 + Math.floor(i / 2) * 2.6; s.addShape(pptx.ShapeType.roundRect, { x, y, w: 5.6, h: 1.9, rectRadius: .08, fill: { color: i % 2 ? "EAF4E3" : "F4F9F1" }, line: { color: "78B84A" } }); s.addText(label!, { x: x + .3, y: y + .25, w: 5, h: .35, fontSize: 16, color: "555555" }); s.addText(value!, { x: x + .3, y: y + .8, w: 5, h: .55, fontSize: 27, bold: true, color: "075D2B" }); });
   s = pptx.addSlide(); addTitle(s, "Sales trend");
-  if (salesChart) s.addImage({ data: salesChart, x: .7, y: 1.05, w: 12, h: 5.75 });
+  if (bills.length) addBarChart(s, pptx, { title: `Daily gross sales · ${periodLabel}`, labels: daysData.map(([day]) => day.slice(5)), values: daysData.map(([, value]) => value), color: "2E8B2D", x: .7, y: 1.05, w: 12, h: 5.75 });
   else s.addText("No finalized sales were recorded in this period.", { x: 1.2, y: 2.8, w: 11, h: .6, align: "center", fontSize: 22, color: "666666" });
   s = pptx.addSlide(); addTitle(s, "Top products by revenue");
-  if (topProductsChart) s.addImage({ data: topProductsChart, x: .7, y: 1.05, w: 12, h: 5.75 });
+  if (top.length) addBarChart(s, pptx, { title: "Revenue leaders", labels: top.map(([name]) => name), values: top.map(([, value]) => value), color: "78B84A", horizontal: true, x: .7, y: 1.05, w: 12, h: 5.75 });
   else s.addText("No product revenue is available for this period.", { x: 1.2, y: 2.8, w: 11, h: .6, align: "center", fontSize: 22, color: "666666" });
   s = pptx.addSlide(); addTitle(s, "GST & payment analysis");
   if (bills.length) {
-    s.addImage({ data: gstChart!, x: .55, y: 1.15, w: 5.9, h: 5.25 });
-    s.addImage({ data: paymentChart!, x: 6.85, y: 1.15, w: 5.9, h: 5.25 });
+    addBarChart(s, pptx, { title: `GST split · ₹${tax.toFixed(2)} total`, labels: ["CGST", "SGST"], values: [cgst, sgst], color: "2E8B2D", x: .55, y: 1.15, w: 5.9, h: 5.25 });
+    addBarChart(s, pptx, { title: "Gross sales by payment mode", labels: paymentData.map(([mode]) => mode), values: paymentData.map(([, value]) => value), color: "78B84A", horizontal: true, x: 6.85, y: 1.15, w: 5.9, h: 5.25 });
   } else s.addText("No GST or payment data is available for this period.", { x: 1.2, y: 2.8, w: 11, h: .6, align: "center", fontSize: 22, color: "666666" });
   s = pptx.addSlide(); addTitle(s, "Stock health & velocity actions");
   const stockCards = [["Active SKUs", products.length], ["In stock", inStock], ["Out of stock", outOfStock], ["Expiring ≤30 days", expiringBatches]];

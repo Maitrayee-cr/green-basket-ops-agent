@@ -44,10 +44,11 @@ describe("analysis deck output", () => {
     expect(source).toContain("Owner insights & next actions");
   });
 
-  it("renders charts as portable PNG images for Keynote and Telegram previews", () => {
-    expect(source).toContain("renderBarChart");
-    expect(source).toContain("data:image/png;base64");
-    expect(source).toContain("await sharp(Buffer.from(svg)).png().toBuffer()");
+  it("renders charts with portable PowerPoint shapes and text", () => {
+    expect(source).toContain("addBarChart");
+    expect(source).toContain("pptx.ShapeType.line");
+    expect(source).toContain("slide.addText(chartValue");
     expect(source).not.toContain("s.addChart(");
+    expect(source).not.toContain("sharp(Buffer.from(svg))");
   });
 });

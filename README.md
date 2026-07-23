@@ -265,6 +265,3 @@ Generated Documents
 - Barcode and product-photo recognition
 - Khata payment reminders
 
-📜 License
-
-Developed as a technical assessment for the BigMantra Supermarket Ops Agent take-home assignment.
